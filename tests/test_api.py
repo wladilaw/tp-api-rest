@@ -97,11 +97,17 @@ def test_webhook_is_isolated_and_replays_do_not_increment(client, backend):
     assert client.post("/webhooks/alerts", json=body,
                        headers={"X-Webhook-Secret": "test-hook"}).status_code == 404
     assert backend.containers[foreign]["State"]["Status"] == "exited"
-    backend.container("web1", state="exited")
+    identifier = backend.container("web1", state="exited")
     body["container"] = "web1"
-    for _ in range(2):
-        assert client.post("/webhooks/alerts", json=body,
-                           headers={"X-Webhook-Secret": "test-hook"}).status_code == 202
+    headers = {"X-Webhook-Secret": "test-hook"}
+    assert client.post("/webhooks/alerts", json=body, headers=headers).status_code == 202
+    assert backend.containers[identifier]["State"]["Status"] == "running"
+    backend.calls.clear()
+    backend.failure = "netbox"
+    replay = client.post("/webhooks/alerts", json=body, headers=headers)
+    assert replay.status_code == 202
+    assert replay.json()["state"] == "running"
+    assert [(method, path) for method, path, _, _ in backend.calls] == [("GET", "/containers/web1/json")]
     assert "adminapi_remediations_total 1\n" in client.get("/metrics").text
 
 

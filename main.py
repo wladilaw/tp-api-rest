@@ -22,6 +22,7 @@ erreurs = {
     404: {"description": "Conteneur inconnu"},
     409: {"description": "Conflit avec l'état actuel"},
     502: {"description": "Service externe indisponible"},
+    503: {"description": "Configuration manquante"},
 }
 
 
@@ -152,24 +153,28 @@ def synchroniser(nom, statut):
     netbox("POST", "virtual-machines/", json={"name": nom, "cluster": cluster["id"], "status": statut})
 
 
+def reponses(*codes):
+    return {code: erreurs[code] for code in codes}
+
+
 @app.get("/health", summary="Vérifie que l'API répond")
 def health():
     return {"status": "ok"}
 
 
-@app.get("/containers", response_model=list[Conteneur], responses=erreurs,
+@app.get("/containers", response_model=list[Conteneur], responses=reponses(401, 502, 503),
          summary="Liste les conteneurs gérés", dependencies=[Depends(role)])
 def conteneurs():
     return liste_conteneurs()
 
 
-@app.get("/containers/{identifiant}", response_model=Conteneur, responses=erreurs,
+@app.get("/containers/{identifiant}", response_model=Conteneur, responses=reponses(401, 404, 502, 503),
          summary="Affiche un conteneur géré", dependencies=[Depends(role)])
 def conteneur(identifiant: str):
     return lire_conteneur(identifiant)
 
 
-@app.post("/containers", status_code=201, response_model=Conteneur, responses=erreurs,
+@app.post("/containers", status_code=201, response_model=Conteneur, responses=reponses(401, 403, 409, 502, 503),
           summary="Crée et démarre un conteneur", dependencies=[Depends(admin)])
 def creer(corps: Creation):
     with verrou:
@@ -181,7 +186,7 @@ def creer(corps: Creation):
         return lire_conteneur(identifiant)
 
 
-@app.post("/containers/{identifiant}/stop", response_model=Conteneur, responses=erreurs,
+@app.post("/containers/{identifiant}/stop", response_model=Conteneur, responses=reponses(401, 403, 404, 409, 502, 503),
           summary="Arrête un conteneur démarré", dependencies=[Depends(admin)])
 def arreter(identifiant: str):
     with verrou:
@@ -193,7 +198,7 @@ def arreter(identifiant: str):
         return lire_conteneur(donnees["id"])
 
 
-@app.post("/containers/{identifiant}/start", response_model=Conteneur, responses=erreurs,
+@app.post("/containers/{identifiant}/start", response_model=Conteneur, responses=reponses(401, 403, 404, 409, 502, 503),
           summary="Démarre un conteneur arrêté", dependencies=[Depends(admin)])
 def demarrer(identifiant: str):
     with verrou:
@@ -205,7 +210,7 @@ def demarrer(identifiant: str):
         return lire_conteneur(donnees["id"])
 
 
-@app.delete("/containers/{identifiant}", status_code=204, responses=erreurs,
+@app.delete("/containers/{identifiant}", status_code=204, responses=reponses(401, 403, 404, 502, 503),
             summary="Supprime un conteneur géré", dependencies=[Depends(admin)])
 def supprimer(identifiant: str):
     with verrou:
@@ -217,20 +222,22 @@ def supprimer(identifiant: str):
     return Response(status_code=204)
 
 
-@app.post("/webhooks/alerts", status_code=202, response_model=Conteneur, responses=erreurs,
+@app.post("/webhooks/alerts", status_code=202, response_model=Conteneur, responses=reponses(401, 404, 502, 503),
           summary="Traite une alerte de conteneur arrêté", dependencies=[Depends(secret_webhook)])
 def alerte(corps: Alerte):
     global remediations
     with verrou:
         donnees = lire_conteneur(corps.container)
-        if donnees["state"] != "running":
-            docker("POST", f"/containers/{donnees['id']}/start")
-            remediations += 1
+        if donnees["state"] == "running":
+            return donnees
+        docker("POST", f"/containers/{donnees['id']}/start")
+        remediations += 1
         synchroniser(donnees["name"], "active")
         return lire_conteneur(donnees["id"])
 
 
-@app.get("/metrics", response_class=PlainTextResponse, summary="Expose les métriques Prometheus")
+@app.get("/metrics", response_class=PlainTextResponse, responses=reponses(502, 503),
+         summary="Expose les métriques Prometheus")
 def metriques():
     compte = {"running": 0, "exited": 0, "created": 0}
     for conteneur in liste_conteneurs():
