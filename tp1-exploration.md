@@ -1,6 +1,6 @@
 # TP1 : exploration des API
 
-Les commandes sont prévues pour Git Bash. Les codes ci-dessous sont les résultats attendus ; ils restent à relever sur la machine après le démarrage de Docker. Aucun résultat réel n'est renseigné pour le moment.
+Les commandes sont prévues pour Git Bash. Les codes HTTP ont été relevés avec cURL sur le laboratoire Docker et NetBox.
 
 ## Docker
 
@@ -19,19 +19,30 @@ curl -i -X POST "$D/containers/web1/stop?t=1"
 curl -i "$D/containers/conteneur-inconnu/json"
 ```
 
-| Appel | Code attendu | Code constaté |
+| Appel | Code constaté | Observation |
 |---|---|---|
-| Version Docker | 200 | À relever |
-| Tous les conteneurs | 200 | À relever |
-| Conteneurs avec label | 200, `web1` présent et `intrus` absent | À relever |
-| Détail de `web1` | 200 | À relever |
-| Premier arrêt | 204 | À relever |
-| Second arrêt | 304 | À relever |
-| Conteneur inconnu | 404 | À relever |
+| Version Docker | 200 | L'API Engine répond. |
+| Tous les conteneurs | 200 | `web1` et `intrus` figurent dans la liste. |
+| Conteneurs avec label | 200 | `web1` est présent et `intrus` est absent. |
+| Détail de `web1` | 200 | L'identifiant correspond au conteneur créé. |
+| Premier arrêt | 204 | `web1` s'arrête. |
+| Second arrêt | 304 | `web1` est déjà arrêté. |
+| Conteneur inconnu | 404 | Docker ne trouve pas le conteneur. |
 
 ## NetBox
 
-Créer un token depuis le profil NetBox ou son endpoint de provisionnement, puis enregistrer sa valeur complète dans `.env`. Ne pas copier le token dans ce fichier.
+Ouvrir l'interface NetBox sur `http://127.0.0.1:8080` et vérifier que Swagger répond. Demander ensuite un token à l'API avec le compte du laboratoire.
+
+```bash
+N=http://127.0.0.1:8080/api
+curl -i "$N/schema/swagger-ui/"
+curl -i "$N/users/tokens/provision/" \
+  -H 'Accept: application/json' \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"admin"}'
+```
+
+Assembler `nbt_<key>.<token>` à partir de `key` et `token` dans la réponse. Garder la valeur complète uniquement dans `NETBOX_TOKEN` dans `.env`.
 
 Avec les variables chargées dans Git Bash :
 
@@ -56,8 +67,20 @@ curl -i "$N/virtualization/clusters/" \
   -H "Authorization: Bearer $NETBOX_TOKEN" \
   -H 'Content-Type: application/json' \
   -d "{\"name\":\"docker-local\",\"type\":$TYPE_ID}"
+curl -i --get "$N/virtualization/clusters/" \
+  -H "Authorization: Bearer $NETBOX_TOKEN" \
+  --data-urlencode 'name=docker-local'
 ```
 
-Le statut attend 200 ; les deux créations attendent 201. Si le type ou le cluster existe déjà, le relire par un GET au lieu de le recréer. Les codes constatés et la présence du cluster dans NetBox restent à vérifier.
+| Appel | Code constaté |
+|---|---|
+| Ouverture de Swagger | 200 |
+| Provisionnement du token | 201 |
+| Statut NetBox | 200 |
+| Création du type `Docker` | 201 |
+| Création du cluster `docker-local` | 201 |
+| Lecture du cluster `docker-local` | 200 |
+
+La dernière requête a confirmé la présence de `docker-local` dans NetBox 4.7.5. Si le type ou le cluster existe déjà lors d'un nouvel essai, le relire par un `GET`.
 
 Dépôt : https://github.com/wladilaw/tp-api-rest

@@ -63,4 +63,4 @@ Les tests se lancent avec `python -m pip install -r requirements-dev.txt`, puis 
 
 Le fichier `.env` reste local. Si NetBox tombe après une action Docker, vérifier l'état des deux services avant de relancer l'action. Le compteur de remédiations repart à zéro au redémarrage de l'API.
 
-Références : [sujet](sujet.html), [contrat](contrat-openapi.yaml), [bases de Python](https://docs.python.org/fr/3.12/tutorial/).
+Références : [sujet](sujet.html), [contrat](contrat-openapi.yaml), [relevés du TP1](tp1-exploration.md), [bases de Python](https://docs.python.org/fr/3.12/tutorial/).
