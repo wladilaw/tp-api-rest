@@ -1,66 +1,103 @@
 # TP API REST
 
-API pour gérer les conteneurs Docker avec le label `adminapi.managed=true` et mettre leur état à jour dans NetBox.
+Cette API FastAPI gère les conteneurs Docker qui portent le label `adminapi.managed=true`. Elle met à jour leur état dans le cluster `docker-local` de NetBox. Un conteneur sans ce label reste invisible pour l'API.
 
 ## Installation
 
-Python 3.12 et Docker Desktop sont nécessaires.
+Démarrer Docker Desktop et ouvrir un terminal à la racine du dépôt. Utiliser Python 3.12.
+
+### macOS ou Linux
 
 ```bash
-python -m venv .venv
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+cp -n .env.example .env
 ```
 
-Dans PowerShell :
+### Windows avec PowerShell
 
 ```powershell
+py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-Copy-Item .env.example .env
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-Remplir les six variables dans `.env`. Pour chaque secret de l'API, générer une valeur différente :
+## Démarrage
+
+Conserver les adresses de `.env.example` dans `.env` pour un lancement sur la machine du TP. Docker Compose fournit les adresses internes au conteneur de l'API.
+
+Renseigner `API_TOKEN_ADMIN`, `API_TOKEN_READER` et `WEBHOOK_SECRET` avec trois valeurs différentes. Exécuter cette commande une fois par valeur et garder les secrets dans le fichier local `.env`.
 
 ```bash
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-## Lancement
+Démarrer les services et télécharger les trois images autorisées. Le premier démarrage de NetBox peut prendre plusieurs minutes.
 
 ```bash
-docker compose up -d docker-api netbox
+docker compose up -d --wait --wait-timeout 600 docker-api netbox
 docker pull nginx:alpine
 docker pull redis:alpine
 docker pull httpd:alpine
 ```
 
-Attendre que NetBox soit prêt sur `http://127.0.0.1:8080`. Le compte du TP est `admin` / `admin`. Créer un token avec les droits d'écriture et mettre sa valeur complète dans `NETBOX_TOKEN` : `nbt_<clé>.<token>`.
+Se connecter à [NetBox](http://127.0.0.1:8080) avec le compte de démonstration du TP (`admin` / `admin`). Créer un jeton avec le droit d'écriture. Copier sa valeur complète, au format `nbt_<clé>.<token>`, dans `NETBOX_TOKEN`, puis lancer l'API.
 
 ```bash
 docker compose up -d --build api
+docker compose ps
 ```
 
-Documentation : `http://127.0.0.1:8000/docs`.
+Ouvrir [la route de santé](http://127.0.0.1:8000/health) pour vérifier que l'API renvoie `{"status":"ok"}`. Les neuf opérations sont décrites dans [Swagger UI](http://127.0.0.1:8000/docs) et [OpenAPI](http://127.0.0.1:8000/openapi.json).
 
-Pour lancer l'API en local à la place du conteneur :
+Pour travailler sur `main.py` avec rechargement automatique, libérer d'abord le port 8000 en arrêtant uniquement le conteneur de l'API.
 
 ```bash
 docker compose stop api
-uvicorn main:app --reload --env-file .env --host 127.0.0.1 --port 8000
+python -m uvicorn main:app --reload --env-file .env --host 127.0.0.1 --port 8000
 ```
+
+## Accès et supervision
+
+| Route | Accès |
+| --- | --- |
+| `GET /health`, `GET /metrics`, `GET /docs`, `GET /openapi.json` | Public |
+| Lecture de `/containers` et du détail | Jeton lecteur ou admin dans `Authorization: Bearer <token>` |
+| Création, arrêt, démarrage et suppression | Jeton admin |
+| `POST /webhooks/alerts` | En-tête `X-Webhook-Secret` |
+
+[Les métriques](http://127.0.0.1:8000/metrics) sont exposées en texte brut au format Prometheus.
+
+- La jauge `adminapi_containers{state="running"}` compte les conteneurs gérés en cours d'exécution. La série `state="exited"` compte ceux qui sont arrêtés. Chaque lecture interroge Docker.
+- Le compteur `adminapi_remediations_total` augmente quand le webhook redémarre réellement un conteneur. Un démarrage manuel ou une alerte répétée sur un conteneur déjà actif ne le modifie pas. Il repart de zéro quand le processus de l'API redémarre.
+
+Pour observer une remédiation, lancer `python surveillant.py` dans un second terminal avec l'environnement virtuel actif. Arrêter un conteneur géré du TP, attendre le prochain contrôle (toutes les cinq secondes), puis relire les métriques. Arrêter le surveillant avec Ctrl+C avant les tests.
+
+Si Docker a redémarré le conteneur et que la mise à jour NetBox échoue, l'API renvoie 502. Le compteur a tout de même augmenté. Vérifier les deux services avant de relancer l'opération.
 
 ## Vérification
 
+Les tests Python simulent Docker et NetBox. Ils fonctionnent sans lancer les conteneurs du TP.
+
 ```bash
-python verifier.py
-python inventaire.py
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
 ```
 
-L'inventaire écrit les conteneurs, leurs ressources et les informations NetBox dans `inventaire.json`. Pour tester les alertes, lancer `python surveillant.py` puis arrêter un conteneur géré.
+Pour les 50 vérifications du cours, utiliser l'API dans son conteneur. Si Uvicorn tourne dans le terminal, l'arrêter avec Ctrl+C puis relancer `docker compose up -d --build api`.
 
-L'API est dans `main.py`, le script d'inventaire dans `inventaire.py`. Les tokens lecteur et admin passent dans `Authorization: Bearer <token>`. Le webhook utilise `X-Webhook-Secret`.
+**Utiliser un environnement de TP dédié.** Le vérificateur nettoie les conteneurs dont le nom contient `verif-` et les machines virtuelles NetBox dont le nom commence par `verif-`.
 
-Les tests se lancent avec `python -m pip install -r requirements-dev.txt`, puis `python -m pytest -q`. GitHub vérifie aussi le projet avec Docker et NetBox.
+```bash
+python verifier.py
+```
 
-Le fichier `.env` reste local. Si NetBox tombe après une action Docker, vérifier l'état des deux services avant de relancer l'action. Le compteur de remédiations repart à zéro au redémarrage de l'API.
+Pour isoler le TP8, exécuter `python verifier.py metriques`. Le bloc vérifie les valeurs Prometheus, les résumés des routes et les codes d'erreur documentés.
 
-Références : [sujet](sujet.html), [contrat](contrat-openapi.yaml), [relevés du TP1](tp1-exploration.md), [bases de Python](https://docs.python.org/fr/3.12/tutorial/).
+Le script `python inventaire.py` écrit dans `inventaire.json` l'état et les ressources des conteneurs ainsi que les informations NetBox. Ce fichier et `.env` restent locaux. Pour arrêter le laboratoire en conservant les données NetBox, exécuter `docker compose down`.
+
+## Références
+
+[Sujet](sujet.html) · [Contrat OpenAPI](contrat-openapi.yaml) · [Relevés du TP1](tp1-exploration.md) · [Tests GitHub Actions](.github/workflows/tests.yml) · [Bases de Python](https://docs.python.org/fr/3.12/tutorial/)

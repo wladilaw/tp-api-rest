@@ -12,14 +12,18 @@ from fastapi.security import HTTPBearer
 from pydantic import BaseModel, Field
 
 
-app = FastAPI(title="API Docker", version="1.0.0")
+app = FastAPI(
+    title="API d'administration de conteneurs",
+    description="Pilote les conteneurs Docker étiquetés adminapi.managed=true et répercute leur état dans NetBox.",
+    version="1.0.0",
+)
 securite = HTTPBearer(auto_error=False)
 verrou = Lock()
 remediations = 0
 erreurs = {
     401: {"description": "Token absent ou inconnu"},
     403: {"description": "Accès admin requis"},
-    404: {"description": "Conteneur inconnu"},
+    404: {"description": "Conteneur inconnu ou non géré par l'API"},
     409: {"description": "Conflit avec l'état actuel"},
     502: {"description": "Service externe indisponible"},
     503: {"description": "Configuration manquante"},
@@ -27,7 +31,7 @@ erreurs = {
 
 
 class Creation(BaseModel):
-    name: str = Field(pattern=r"^[a-z][a-z0-9-]{1,30}$")
+    name: str = Field(pattern=r"^[a-z][a-z0-9-]{1,30}$", examples=["web1"])
     image: Literal["nginx:alpine", "redis:alpine", "httpd:alpine"]
 
 
@@ -157,25 +161,25 @@ def reponses(*codes):
     return {code: erreurs[code] for code in codes}
 
 
-@app.get("/health", summary="Vérifie que l'API répond")
+@app.get("/health", tags=["supervision"], summary="Vérifie que l'API répond")
 def health():
     return {"status": "ok"}
 
 
 @app.get("/containers", response_model=list[Conteneur], responses=reponses(401, 502, 503),
-         summary="Liste les conteneurs gérés", dependencies=[Depends(role)])
+         tags=["conteneurs"], summary="Liste les conteneurs gérés", dependencies=[Depends(role)])
 def conteneurs():
     return liste_conteneurs()
 
 
 @app.get("/containers/{identifiant}", response_model=Conteneur, responses=reponses(401, 404, 502, 503),
-         summary="Affiche un conteneur géré", dependencies=[Depends(role)])
+         tags=["conteneurs"], summary="Affiche un conteneur géré", dependencies=[Depends(role)])
 def conteneur(identifiant: str):
     return lire_conteneur(identifiant)
 
 
 @app.post("/containers", status_code=201, response_model=Conteneur, responses=reponses(401, 403, 409, 502, 503),
-          summary="Crée et démarre un conteneur", dependencies=[Depends(admin)])
+          tags=["conteneurs"], summary="Crée et démarre un conteneur", dependencies=[Depends(admin)])
 def creer(corps: Creation):
     with verrou:
         donnees = docker("POST", "/containers/create", params={"name": corps.name},
@@ -187,7 +191,7 @@ def creer(corps: Creation):
 
 
 @app.post("/containers/{identifiant}/stop", response_model=Conteneur, responses=reponses(401, 403, 404, 409, 502, 503),
-          summary="Arrête un conteneur démarré", dependencies=[Depends(admin)])
+          tags=["conteneurs"], summary="Arrête un conteneur démarré", dependencies=[Depends(admin)])
 def arreter(identifiant: str):
     with verrou:
         donnees = lire_conteneur(identifiant)
@@ -199,7 +203,7 @@ def arreter(identifiant: str):
 
 
 @app.post("/containers/{identifiant}/start", response_model=Conteneur, responses=reponses(401, 403, 404, 409, 502, 503),
-          summary="Démarre un conteneur arrêté", dependencies=[Depends(admin)])
+          tags=["conteneurs"], summary="Démarre un conteneur arrêté", dependencies=[Depends(admin)])
 def demarrer(identifiant: str):
     with verrou:
         donnees = lire_conteneur(identifiant)
@@ -211,7 +215,7 @@ def demarrer(identifiant: str):
 
 
 @app.delete("/containers/{identifiant}", status_code=204, responses=reponses(401, 403, 404, 502, 503),
-            summary="Supprime un conteneur géré", dependencies=[Depends(admin)])
+            tags=["conteneurs"], summary="Supprime un conteneur géré", dependencies=[Depends(admin)])
 def supprimer(identifiant: str):
     with verrou:
         donnees = lire_conteneur(identifiant)
@@ -222,7 +226,8 @@ def supprimer(identifiant: str):
     return Response(status_code=204)
 
 
-@app.post("/webhooks/alerts", status_code=202, response_model=Conteneur, responses=reponses(401, 404, 502, 503),
+@app.post("/webhooks/alerts", status_code=202, response_model=Conteneur, tags=["webhooks"],
+          responses={401: {"description": "En-tête X-Webhook-Secret absent ou incorrect"}, **reponses(404, 502, 503)},
           summary="Traite une alerte de conteneur arrêté", dependencies=[Depends(secret_webhook)])
 def alerte(corps: Alerte):
     global remediations
@@ -237,7 +242,7 @@ def alerte(corps: Alerte):
 
 
 @app.get("/metrics", response_class=PlainTextResponse, responses=reponses(502, 503),
-         summary="Expose les métriques Prometheus")
+         tags=["supervision"], summary="Expose les métriques Prometheus")
 def metriques():
     compte = {"running": 0, "exited": 0, "created": 0}
     for conteneur in liste_conteneurs():
